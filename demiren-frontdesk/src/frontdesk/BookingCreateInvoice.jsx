@@ -8,11 +8,7 @@ function BookingCreateInvoice() {
   const [showInvoiceModal, setShowInvoiceModal] = useState(false);
   const [showBillingModal, setShowBillingModal] = useState(false);
   const [selectedBooking, setSelectedBooking] = useState(null);
-  const [billingBreakdown, setBillingBreakdown] = useState(null);
-  const [validationResult, setValidationResult] = useState(null);
   const [bookingCharges, setBookingCharges] = useState([]);
-  const [detailedCharges, setDetailedCharges] = useState(null);
-  const [showDetailedCharges, setShowDetailedCharges] = useState(false);
   const [newChargeForm, setNewChargeForm] = useState({
     charge_name: '',
     charge_price: '',
@@ -51,7 +47,6 @@ function BookingCreateInvoice() {
       formData.append("json", JSON.stringify({ booking_id: bookingId }));
       
       const res = await axios.post(url, formData);
-      setValidationResult(res.data);
       return res.data;
     } catch (err) {
       toast.error("Error validating billing");
@@ -105,7 +100,6 @@ function BookingCreateInvoice() {
         charge_total: typeof res.data.charge_total,
         charge_total_value: res.data.charge_total
       });
-      setBillingBreakdown(res.data);
       return res.data;
     } catch (err) {
       console.error("Error calculating billing breakdown:", err);
@@ -132,9 +126,26 @@ function BookingCreateInvoice() {
         // Continue to invoice creation after creating billing record
       }
 
+      // Step 2: Load charges data for the invoice modal
+      toast.info("Loading charges data...");
+      const url = localStorage.getItem("url") + "transactions.php";
+      const formData = new FormData();
+      formData.append("operation", "getBookingCharges");
+      formData.append("json", JSON.stringify({ booking_id: booking.booking_id }));
+      
+      const chargesRes = await axios.post(url, formData);
+      
+      if (chargesRes.data.success) {
+        setBookingCharges(chargesRes.data.charges);
+        toast.success(`Loaded ${chargesRes.data.total_charges_count} charges for invoice`);
+      } else {
+        toast.error("Failed to load charges: " + chargesRes.data.message);
+        setBookingCharges([]);
+      }
+
       toast.info("Validating billing...");
 
-      // Step 2: Validate billing completeness
+      // Step 3: Validate billing completeness
       const validation = await validateBilling(booking.booking_id);
       
       if (!validation.success) {
@@ -155,7 +166,7 @@ function BookingCreateInvoice() {
 
       toast.info("Calculating billing breakdown...");
 
-      // Step 3: Calculate billing breakdown
+      // Step 4: Calculate billing breakdown
       const breakdown = await calculateBillingBreakdown(booking.booking_id);
       
       if (!breakdown || !breakdown.success) {
@@ -165,8 +176,6 @@ function BookingCreateInvoice() {
 
       toast.success("Billing breakdown calculated successfully!");
       
-      setBillingBreakdown(breakdown);
-      setValidationResult(validation);
       setShowInvoiceModal(true);
       
     } catch (error) {
@@ -252,8 +261,6 @@ function BookingCreateInvoice() {
     setShowBillingModal(false);
     setSelectedBooking(null);
     setBookingCharges([]);
-    setDetailedCharges(null);
-    setShowDetailedCharges(false);
     setNewChargeForm({
       charge_name: '',
       charge_price: '',
@@ -266,28 +273,6 @@ function BookingCreateInvoice() {
     toast.success("Billing review completed! You can now create the invoice.");
   };
 
-  const loadDetailedCharges = async () => {
-    if (!selectedBooking) return;
-    
-    try {
-      const url = localStorage.getItem("url") + "transactions.php";
-      const formData = new FormData();
-      formData.append("operation", "getDetailedBookingCharges");
-      formData.append("json", JSON.stringify({ booking_id: selectedBooking.booking_id }));
-      
-      const res = await axios.post(url, formData);
-      
-      if (res.data.success) {
-        setDetailedCharges(res.data);
-        setShowDetailedCharges(true);
-        toast.success("Detailed charges loaded successfully!");
-      } else {
-        toast.error("Failed to load detailed charges: " + res.data.message);
-      }
-    } catch (error) {
-      toast.error("Error loading detailed charges: " + error.message);
-    }
-  };
 
   const confirmCreateInvoice = async () => {
     if (!selectedBooking) {
@@ -334,8 +319,6 @@ function BookingCreateInvoice() {
         toast.success(res.data.message || "Invoice created successfully!");
         setShowInvoiceModal(false);
         setSelectedBooking(null);
-        setBillingBreakdown(null);
-        setValidationResult(null);
         fetchBookings(); // Refresh list
       } else {
         toast.error(res.data.message || "Failed to create invoice.");
@@ -412,20 +395,8 @@ function BookingCreateInvoice() {
                   <button 
                     onClick={async () => {
                       if (b.billing_id) {
-                        // Check if there are pending charges first
-                        try {
-                          const validation = await validateBilling(b.booking_id);
-                          
-                          if (validation.success && validation.pending_charges > 0) {
-                            toast.warning(`Found ${validation.pending_charges} pending charges. Please review billing first.`);
-                            handleCreateBilling(b);
-                          } else {
-                            handleCreateInvoice(b);
-                          }
-                        } catch (error) {
-                          // Fallback to invoice creation if validation fails
-                          handleCreateInvoice(b);
-                        }
+                        // If billing exists, go directly to invoice creation
+                        handleCreateInvoice(b);
                       } else {
                         // If no billing, open billing review modal
                         handleCreateBilling(b);
@@ -441,7 +412,7 @@ function BookingCreateInvoice() {
                       cursor: 'pointer'
                     }}
                   >
-                    {b.billing_id ? 'Review & Create Invoice' : 'Create Billing'}
+                    {b.billing_id ? 'Create Invoice' : 'Create Billing'}
                   </button>
                 ) : (
                   <span style={{ color: 'green', fontSize: '12px' }}>✅ Invoice Created</span>
@@ -454,292 +425,363 @@ function BookingCreateInvoice() {
 
       {/* Invoice Creation Modal */}
       {showInvoiceModal && selectedBooking && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, width: '100%',
-          height: '100%', background: 'rgba(0,0,0,0.5)',
-          display: 'flex', justifyContent: 'center', alignItems: 'center',
+        <div style={{ 
+          position: 'fixed', 
+          top: 0, 
+          left: 0, 
+          right: 0, 
+          bottom: 0, 
+          backgroundColor: 'rgba(0,0,0,0.5)', 
+          display: 'flex', 
+          justifyContent: 'center', 
+          alignItems: 'center',
           zIndex: 1000
         }}>
           <div style={{ 
-            background: 'white', 
-            padding: '20px', 
-            borderRadius: '8px', 
-            minWidth: '600px',
-            maxHeight: '80vh',
-            overflow: 'auto'
+            backgroundColor: 'white', 
+            padding: '30px', 
+            borderRadius: '12px', 
+            maxWidth: '95%', 
+            maxHeight: '95%', 
+            overflow: 'auto',
+            width: '1200px',
+            boxShadow: '0 10px 30px rgba(0,0,0,0.3)'
           }}>
-            <h3>Create Invoice - Booking #{selectedBooking.booking_id}</h3>
-            
-            {/* Validation Results */}
-            {validationResult && (
-              <div style={{ 
-                padding: '10px', 
-                backgroundColor: validationResult.is_complete ? '#d4edda' : '#f8d7da',
-                border: `1px solid ${validationResult.is_complete ? '#c3e6cb' : '#f5c6cb'}`,
-                borderRadius: '4px',
-                marginBottom: '15px'
-              }}>
-                <strong>Validation Status:</strong> {validationResult.message}
-                {validationResult.pending_charges > 0 && (
-                  <div>Pending Charges: {validationResult.pending_charges}</div>
-                )}
-                {validationResult.assigned_rooms > 0 && (
-                  <div>Assigned Rooms: {validationResult.assigned_rooms}</div>
-                )}
-              </div>
-            )}
-
-            {/* Billing Breakdown */}
-            {billingBreakdown && billingBreakdown.success && (
-              <div style={{ marginBottom: '20px' }}>
-                <h4>Billing Breakdown</h4>
-                {billingBreakdown ? (
-                <table border="1" cellPadding="5" style={{ width: '100%', borderCollapse: 'collapse' }}>
-                  <tbody>
-                    <tr>
-                      <td><strong>Room Charges:</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.room_total) || 0).toFixed(2)} ({billingBreakdown.room_count || 0} rooms)</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Additional Charges:</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.charge_total) || 0).toFixed(2)} ({billingBreakdown.charge_count || 0} items)</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Subtotal:</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.subtotal) || 0).toFixed(2)}</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Discount:</strong></td>
-                      <td>-₱{(parseFloat(billingBreakdown.discount_amount) || 0).toFixed(2)}</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Amount After Discount:</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.amount_after_discount) || 0).toFixed(2)}</td>
-                    </tr>
-                    <tr>
-                      <td><strong>VAT ({((parseFloat(invoiceForm.vat_rate) || 0) * 100).toFixed(1)}%):</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.vat_amount) || 0).toFixed(2)}</td>
-                    </tr>
-                    <tr style={{ backgroundColor: '#f8f9fa', fontWeight: 'bold' }}>
-                      <td><strong>Final Total:</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.final_total) || 0).toFixed(2)}</td>
-                    </tr>
-                    <tr>
-                      <td><strong>Downpayment:</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.downpayment) || 0).toFixed(2)}</td>
-                    </tr>
-                    <tr style={{ backgroundColor: '#fff3cd' }}>
-                      <td><strong>Balance Due:</strong></td>
-                      <td>₱{(parseFloat(billingBreakdown.balance) || 0).toFixed(2)}</td>
-                    </tr>
-                  </tbody>
-                </table>
-                ) : (
-                  <p>Loading billing breakdown...</p>
-                )}
-
-                {/* Detailed Charges Dropdown in Invoice Modal */}
-                <div style={{ marginTop: '20px', textAlign: 'center' }}>
-                  <button 
-                    onClick={loadDetailedCharges}
-                    style={{ 
-                      backgroundColor: '#007bff', 
-                      color: 'white', 
-                      border: 'none', 
-                      padding: '12px 20px', 
-                      borderRadius: '6px',
-                      cursor: 'pointer',
-                      marginBottom: '15px',
-                      fontSize: '14px',
-                      fontWeight: 'bold',
-                      boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
-                    }}
-                  >
-                    📋 View Detailed Charges Breakdown
-                  </button>
-                  
-                  {showDetailedCharges && detailedCharges && (
-                    <div style={{ 
-                      border: '2px solid #007bff', 
-                      borderRadius: '8px', 
-                      padding: '20px', 
-                      backgroundColor: '#f8f9fa',
-                      marginTop: '15px',
-                      boxShadow: '0 4px 8px rgba(0,0,0,0.1)'
-                    }}>
-                      <h4 style={{ color: '#007bff', textAlign: 'center', marginBottom: '20px' }}>
-                        📊 Detailed Charges Breakdown
-                      </h4>
-                      
-                      {/* Room Charges Section */}
-                      {detailedCharges.room_charges && detailedCharges.room_charges.length > 0 && (
-                        <div style={{ marginBottom: '25px' }}>
-                          <h5 style={{ color: '#007bff', marginBottom: '15px', borderBottom: '2px solid #007bff', paddingBottom: '5px' }}>
-                            🏨 Room Charges Details
-                          </h5>
-                          <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', backgroundColor: 'white' }}>
-                            <thead>
-                              <tr style={{ backgroundColor: '#e3f2fd', fontWeight: 'bold' }}>
-                                <th style={{ padding: '10px' }}>Room Type</th>
-                                <th style={{ padding: '10px' }}>Room Number</th>
-                                <th style={{ padding: '10px' }}>Adults</th>
-                                <th style={{ padding: '10px' }}>Children</th>
-                                <th style={{ padding: '10px' }}>Capacity</th>
-                                <th style={{ padding: '10px' }}>Beds</th>
-                                <th style={{ padding: '10px' }}>Size</th>
-                                <th style={{ padding: '10px' }}>Price</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {detailedCharges.room_charges.map((room, index) => (
-                                <tr key={index} style={{ backgroundColor: index % 2 === 0 ? '#f8f9fa' : 'white' }}>
-                                  <td style={{ padding: '8px' }}>{room.charge_name}</td>
-                                  <td style={{ padding: '8px' }}>{room.roomnumber_name || 'Not Assigned'}</td>
-                                  <td style={{ padding: '8px', textAlign: 'center' }}>{room.bookingRoom_adult}</td>
-                                  <td style={{ padding: '8px', textAlign: 'center' }}>{room.bookingRoom_children}</td>
-                                  <td style={{ padding: '8px', textAlign: 'center' }}>{room.max_capacity}</td>
-                                  <td style={{ padding: '8px', textAlign: 'center' }}>{room.roomtype_beds}</td>
-                                  <td style={{ padding: '8px' }}>{room.roomtype_sizes}</td>
-                                  <td style={{ padding: '8px', textAlign: 'right', fontWeight: 'bold' }}>
-                                    ₱{(parseFloat(room.unit_price) || 0).toFixed(2)}
-                                  </td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
-                          <div style={{ 
-                            textAlign: 'right', 
-                            marginTop: '15px', 
-                            padding: '10px',
-                            backgroundColor: '#e3f2fd',
-                            borderRadius: '5px',
-                            fontWeight: 'bold',
-                            fontSize: '16px'
-                          }}>
-                            🏨 Room Total: ₱{detailedCharges.summary.room_total.toFixed(2)}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Additional Charges Section */}
-                      {detailedCharges.additional_charges && detailedCharges.additional_charges.length > 0 && (
-                        <div style={{ marginBottom: '25px' }}>
-                          <h5 style={{ color: '#28a745', marginBottom: '15px', borderBottom: '2px solid #28a745', paddingBottom: '5px' }}>
-                            🛍️ Additional Charges Details
-                          </h5>
-                          <table border="1" cellPadding="8" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px', backgroundColor: 'white' }}>
-                            <thead>
-                              <tr style={{ backgroundColor: '#e8f5e8', fontWeight: 'bold' }}>
-                                <th style={{ padding: '10px' }}>Charge Name</th>
-                                <th style={{ padding: '10px' }}>Category</th>
-                                <th style={{ padding: '10px' }}>Room</th>
-                                <th style={{ padding: '10px' }}>Unit Price</th>
-                                <th style={{ padding: '10px' }}>Quantity</th>
-                                <th style={{ padding: '10px' }}>Total</th>
-                                <th style={{ padding: '10px' }}>Description</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              {detailedCharges.additional_charges.map((charge, index) => (
-                                <tr key={index} style={{ backgroundColor: index % 2 === 0 ? '#f8f9fa' : 'white' }}>
-                                  <td style={{ padding: '8px' }}>{charge.charge_name}</td>
-                                  <td style={{ padding: '8px' }}>{charge.category}</td>
-                                  <td style={{ padding: '8px' }}>{charge.room_number || charge.room_type}</td>
-                                  <td style={{ padding: '8px', textAlign: 'right' }}>₱{(parseFloat(charge.unit_price) || 0).toFixed(2)}</td>
-                                  <td style={{ padding: '8px', textAlign: 'center' }}>{charge.quantity}</td>
-                                  <td style={{ padding: '8px', textAlign: 'right', fontWeight: 'bold' }}>
-                                    ₱{(parseFloat(charge.total_amount) || 0).toFixed(2)}
-                                  </td>
-                                  <td style={{ padding: '8px' }}>{charge.charges_master_description || '-'}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-                          <div style={{ 
-                            textAlign: 'right', 
-                            marginTop: '15px', 
-                            padding: '10px',
-                            backgroundColor: '#e8f5e8',
-                            borderRadius: '5px',
-                            fontWeight: 'bold',
-                            fontSize: '16px'
-                          }}>
-                            🛍️ Additional Total: ₱{detailedCharges.summary.charges_total.toFixed(2)}
-                          </div>
-                        </div>
-                      )}
-
-                      {/* Grand Total - Matching the billing breakdown style */}
-                      <div style={{ 
-                        textAlign: 'center', 
-                        padding: '20px', 
-                        backgroundColor: '#fff3cd', 
-                        border: '3px solid #ffc107',
-                        borderRadius: '8px',
-                        fontWeight: 'bold',
-                        fontSize: '18px',
-                        marginTop: '20px',
-                        boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
-                      }}>
-                        💰 GRAND TOTAL: ₱{detailedCharges.summary.grand_total.toFixed(2)}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Invoice Form */}
-            <div style={{ marginBottom: '20px' }}>
-              <h4>Invoice Details</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+            {/* Header */}
+            <div style={{ borderBottom: '2px solid #e9ecef', paddingBottom: '20px', marginBottom: '25px' }}>
+              <h2 style={{ margin: '0 0 10px 0', color: '#2c3e50' }}>📑 Official Invoice Creation - Booking #{selectedBooking.booking_id}</h2>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px', fontSize: '14px' }}>
                 <div>
-                  <label>Payment Method:</label>
-                  <select 
-                    value={invoiceForm.payment_method_id} 
-                    onChange={(e) => setInvoiceForm({...invoiceForm, payment_method_id: parseInt(e.target.value)})}
-                  >
-                    <option value={1}>GCash</option>
-                    <option value={2}>Cash</option>
-                    <option value={3}>Paymaya</option>
-                    <option value={4}>Check</option>
-                  </select>
+                  <strong>Invoice No.:</strong><br/>
+                  <span style={{ color: '#6c757d' }}>INV-{new Date().getFullYear()}-{String(selectedBooking.booking_id).padStart(4, '0')}</span>
                 </div>
                 <div>
-                  <label>VAT Rate:</label>
-                  <input
-                    type="number"
-                    value={invoiceForm.vat_rate}
-                    onChange={(e) => setInvoiceForm({...invoiceForm, vat_rate: parseFloat(e.target.value)})}
-                    min="0"
-                    max="1"
-                    step="0.01"
-                  />
+                  <strong>Invoice Date:</strong><br/>
+                  <span style={{ color: '#6c757d' }}>{new Date().toLocaleDateString()}</span>
                 </div>
                 <div>
-                  <label>Downpayment:</label>
-                  <input
-                    type="number"
-                    value={invoiceForm.downpayment}
-                    onChange={(e) => setInvoiceForm({...invoiceForm, downpayment: parseFloat(e.target.value)})}
-                    min="0"
-                    step="0.01"
-                  />
-                </div>
-                <div>
-                  <label>Invoice Status:</label>
-                  <select 
-                    value={invoiceForm.invoice_status_id} 
-                    onChange={(e) => setInvoiceForm({...invoiceForm, invoice_status_id: parseInt(e.target.value)})}
-                  >
-                    <option value={1}>Complete</option>
-                    <option value={2}>Incomplete</option>
-                  </select>
+                  <strong>Guest Name:</strong><br/>
+                  <span style={{ color: '#6c757d' }}>{selectedBooking.customer_name || 'N/A'}</span>
                 </div>
               </div>
             </div>
 
-            <div style={{ textAlign: 'right' }}>
+            {/* Customer Information Section */}
+            <div style={{ 
+              marginBottom: '25px', 
+              padding: '20px', 
+              backgroundColor: '#f8f9fa', 
+              borderRadius: '8px',
+              border: '1px solid #e9ecef'
+            }}>
+              <h4 style={{ marginBottom: '15px', color: '#495057' }}>👤 Customer Information (BIR Required)</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Full Name:</label>
+                  <input
+                    type="text"
+                    value={selectedBooking.customer_name || ''}
+                    readOnly
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px',
+                      backgroundColor: '#e9ecef'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Address:</label>
+                  <input
+                    type="text"
+                    placeholder="Enter customer address (required for invoices > ₱1,000)"
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>TIN (Optional):</label>
+                  <input
+                    type="text"
+                    placeholder="Tax Identification Number"
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Contact Number:</label>
+                  <input
+                    type="text"
+                    placeholder="Customer contact number"
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Charges Summary (Read-only) */}
+            <div style={{ marginBottom: '25px' }}>
+              <h3 style={{ marginBottom: '15px', color: '#495057' }}>📋 Charges Summary (Finalized)</h3>
+              <div style={{ border: '1px solid #dee2e6', borderRadius: '8px', overflow: 'hidden' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+                  <thead style={{ backgroundColor: '#f8f9fa' }}>
+                    <tr>
+                      <th style={{ padding: '12px', textAlign: 'left', borderBottom: '1px solid #dee2e6' }}>Description</th>
+                      <th style={{ padding: '12px', textAlign: 'right', borderBottom: '1px solid #dee2e6' }}>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bookingCharges.map((charge, index) => (
+                      <tr key={index} style={{ borderBottom: '1px solid #f1f3f4' }}>
+                        <td style={{ padding: '12px' }}>{charge.charge_name}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', fontWeight: '500' }}>
+                          ₱{(parseFloat(charge.total_amount) || 0).toFixed(2)}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr style={{ backgroundColor: '#f8f9fa', fontWeight: 'bold' }}>
+                      <td style={{ padding: '12px' }}>Subtotal</td>
+                      <td style={{ padding: '12px', textAlign: 'right' }}>
+                        ₱{bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0).toFixed(2)}
+                      </td>
+                    </tr>
+                    <tr style={{ backgroundColor: '#fff3cd' }}>
+                      <td style={{ padding: '12px' }}>VAT (12%)</td>
+                      <td style={{ padding: '12px', textAlign: 'right', fontWeight: 'bold' }}>
+                        ₱{(bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0) * 0.12).toFixed(2)}
+                      </td>
+                    </tr>
+                    <tr style={{ backgroundColor: '#d4edda', fontWeight: 'bold', fontSize: '16px' }}>
+                      <td style={{ padding: '12px' }}>Grand Total</td>
+                      <td style={{ padding: '12px', textAlign: 'right', color: '#28a745' }}>
+                        ₱{(bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0) * 1.12).toFixed(2)}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              
+              {/* Detailed Charges Dropdown */}
+              {bookingCharges.length > 0 && (
+                <div style={{ marginTop: '15px' }}>
+                  <details style={{ 
+                    border: '1px solid #dee2e6', 
+                    borderRadius: '8px', 
+                    padding: '15px',
+                    backgroundColor: '#f8f9fa'
+                  }}>
+                    <summary style={{ 
+                      cursor: 'pointer', 
+                      fontWeight: 'bold', 
+                      fontSize: '16px',
+                      color: '#495057',
+                      marginBottom: '10px'
+                    }}>
+                      📋 More Details ({bookingCharges.length} charges)
+                    </summary>
+                    <div style={{ marginTop: '15px' }}>
+                      <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '13px' }}>
+                        <thead>
+                          <tr style={{ backgroundColor: '#e9ecef' }}>
+                            <th style={{ padding: '8px', textAlign: 'left', borderBottom: '1px solid #dee2e6' }}>Type</th>
+                            <th style={{ padding: '8px', textAlign: 'left', borderBottom: '1px solid #dee2e6' }}>Description</th>
+                            <th style={{ padding: '8px', textAlign: 'left', borderBottom: '1px solid #dee2e6' }}>Category</th>
+                            <th style={{ padding: '8px', textAlign: 'right', borderBottom: '1px solid #dee2e6' }}>Unit Price</th>
+                            <th style={{ padding: '8px', textAlign: 'center', borderBottom: '1px solid #dee2e6' }}>Qty</th>
+                            <th style={{ padding: '8px', textAlign: 'right', borderBottom: '1px solid #dee2e6' }}>Total</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {bookingCharges.map((charge, index) => (
+                            <tr key={index} style={{ 
+                              borderBottom: '1px solid #f1f3f4',
+                              backgroundColor: index % 2 === 0 ? 'white' : '#f8f9fa'
+                            }}>
+                              <td style={{ padding: '8px' }}>
+                                <span style={{ 
+                                  padding: '2px 6px', 
+                                  borderRadius: '3px', 
+                                  fontSize: '11px',
+                                  backgroundColor: charge.charge_type === 'Room Charges' ? '#d4edda' : '#fff3cd',
+                                  color: charge.charge_type === 'Room Charges' ? '#155724' : '#856404'
+                                }}>
+                                  {charge.charge_type}
+                                </span>
+                              </td>
+                              <td style={{ padding: '8px', fontWeight: '500' }}>{charge.charge_name}</td>
+                              <td style={{ padding: '8px', color: '#6c757d' }}>{charge.category}</td>
+                              <td style={{ padding: '8px', textAlign: 'right', fontWeight: '500' }}>
+                                ₱{(parseFloat(charge.unit_price) || 0).toFixed(2)}
+                              </td>
+                              <td style={{ padding: '8px', textAlign: 'center' }}>{charge.quantity}</td>
+                              <td style={{ padding: '8px', textAlign: 'right', fontWeight: '600', color: '#28a745' }}>
+                                ₱{(parseFloat(charge.total_amount) || 0).toFixed(2)}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+                    </div>
+                  </details>
+                </div>
+              )}
+            </div>
+
+            {/* Payment Details */}
+            <div style={{ 
+              marginBottom: '25px', 
+              padding: '20px', 
+              backgroundColor: '#e8f5e8', 
+              borderRadius: '8px',
+              border: '1px solid #c3e6c3'
+            }}>
+              <h4 style={{ marginBottom: '15px', color: '#155724' }}>💳 Payment Details</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Payment Method:</label>
+                  <select 
+                    value={invoiceForm.payment_method_id} 
+                    onChange={(e) => setInvoiceForm({...invoiceForm, payment_method_id: parseInt(e.target.value)})}
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
+                  >
+                    <option value={1}>Cash</option>
+                    <option value={2}>Credit Card</option>
+                    <option value={3}>Bank Transfer</option>
+                    <option value={4}>GCash</option>
+                    <option value={5}>PayMaya</option>
+                    <option value={6}>Check</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Amount Paid:</label>
+                  <input
+                    type="number"
+                    value={invoiceForm.downpayment || (bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0) * 1.12)}
+                    onChange={(e) => setInvoiceForm({...invoiceForm, downpayment: parseFloat(e.target.value)})}
+                    min="0"
+                    step="0.01"
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
+                  />
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Balance Due:</label>
+                  <div style={{ 
+                    padding: '10px', 
+                    backgroundColor: '#fff3cd', 
+                    border: '1px solid #ffc107',
+                    borderRadius: '6px',
+                    fontSize: '14px',
+                    fontWeight: 'bold',
+                    textAlign: 'center'
+                  }}>
+                    ₱{Math.max(0, (bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0) * 1.12) - (invoiceForm.downpayment || 0)).toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Invoice Status */}
+            <div style={{ 
+              marginBottom: '25px', 
+              padding: '20px', 
+              backgroundColor: '#f8f9fa', 
+              borderRadius: '8px',
+              border: '1px solid #e9ecef'
+            }}>
+              <h4 style={{ marginBottom: '15px', color: '#495057' }}>📊 Invoice Status</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '20px' }}>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Status:</label>
+                  <select 
+                    value={invoiceForm.invoice_status_id} 
+                    onChange={(e) => setInvoiceForm({...invoiceForm, invoice_status_id: parseInt(e.target.value)})}
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
+                  >
+                    <option value={1}>Paid</option>
+                    <option value={2}>Partially Paid</option>
+                    <option value={3}>Unpaid</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Authorized Representative:</label>
+                  <input
+                    type="text"
+                    value="Front Desk Staff"
+                    readOnly
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px',
+                      backgroundColor: '#e9ecef'
+                    }}
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Notes Section */}
+            <div style={{ 
+              marginBottom: '25px', 
+              padding: '20px', 
+              backgroundColor: '#f8f9fa', 
+              borderRadius: '8px',
+              border: '1px solid #e9ecef'
+            }}>
+              <h4 style={{ marginBottom: '15px', color: '#495057' }}>📝 Notes</h4>
+              <textarea
+                placeholder="Thank you for staying with us! Additional notes..."
+                rows="3"
+                style={{ 
+                  width: '100%', 
+                  padding: '10px', 
+                  border: '1px solid #ced4da', 
+                  borderRadius: '6px',
+                  fontSize: '14px',
+                  resize: 'vertical'
+                }}
+              />
+            </div>
+
+            {/* Action Buttons */}
+            <div style={{ textAlign: 'right', borderTop: '1px solid #e9ecef', paddingTop: '20px' }}>
               <button 
                 onClick={confirmCreateInvoice}
                 disabled={loading}
@@ -747,31 +789,34 @@ function BookingCreateInvoice() {
                   backgroundColor: '#28a745', 
                   color: 'white', 
                   border: 'none', 
-                  padding: '10px 20px', 
-                  borderRadius: '4px',
-                  marginRight: '10px'
+                  padding: '12px 30px', 
+                  borderRadius: '6px',
+                  marginRight: '15px',
+                  cursor: 'pointer',
+                  fontSize: '16px',
+                  fontWeight: '500',
+                  opacity: loading ? 0.6 : 1
                 }}
               >
-                {loading ? 'Creating...' : 'Create Invoice'}
+                ✅ Create Invoice
               </button>
               <button 
                 onClick={() => {
                   setShowInvoiceModal(false);
                   setSelectedBooking(null);
-                  setBillingBreakdown(null);
-                  setValidationResult(null);
-                  setDetailedCharges(null);
-                  setShowDetailedCharges(false);
                 }}
                 style={{ 
                   backgroundColor: '#6c757d', 
                   color: 'white', 
                   border: 'none', 
-                  padding: '10px 20px', 
-                  borderRadius: '4px'
+                  padding: '12px 30px', 
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontSize: '16px',
+                  fontWeight: '500'
                 }}
               >
-                Cancel
+                ❌ Cancel
               </button>
             </div>
           </div>
@@ -780,82 +825,146 @@ function BookingCreateInvoice() {
 
       {/* Billing Review Modal */}
       {showBillingModal && selectedBooking && (
-        <div style={{
-          position: 'fixed', top: 0, left: 0, right: 0, bottom: 0,
-          backgroundColor: 'rgba(0,0,0,0.5)',
-          display: 'flex', justifyContent: 'center', alignItems: 'center',
+        <div style={{ 
+          position: 'fixed', 
+          top: 0, 
+          left: 0, 
+          right: 0, 
+          bottom: 0, 
+          backgroundColor: 'rgba(0,0,0,0.5)', 
+          display: 'flex', 
+          justifyContent: 'center', 
+          alignItems: 'center',
           zIndex: 1000
         }}>
           <div style={{ 
-            background: 'white', 
-            padding: '20px', 
-            borderRadius: '8px', 
-            minWidth: '800px',
-            maxHeight: '80vh',
-            overflow: 'auto'
+            backgroundColor: 'white', 
+            padding: '30px', 
+            borderRadius: '12px', 
+            maxWidth: '95%', 
+            maxHeight: '95%', 
+            overflow: 'auto',
+            width: '1000px',
+            boxShadow: '0 10px 30px rgba(0,0,0,0.3)'
           }}>
-            <h3>Review Billing - Booking #{selectedBooking.booking_id} {selectedBooking.reference_no}</h3>
-            
-            {/* Current Charges */}
-            <div style={{ marginBottom: '20px' }}>
-              <h4>Current Charges</h4>
-              <table border="1" cellPadding="5" style={{ width: '100%', borderCollapse: 'collapse', marginBottom: '20px' }}>
-                <thead>
-                  <tr style={{ backgroundColor: '#f8f9fa' }}>
-                    <th>Type</th>
-                    <th>Description</th>
-                    <th>Category</th>
-                    <th>Unit Price</th>
-                    <th>Quantity</th>
-                    <th>Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {bookingCharges.map((charge, index) => (
-                    <tr key={index}>
-                      <td>{charge.charge_type}</td>
-                      <td>{charge.charge_name}</td>
-                      <td>{charge.category}</td>
-                      <td>₱{(parseFloat(charge.unit_price) || 0).toFixed(2)}</td>
-                      <td>{charge.quantity}</td>
-                      <td>₱{(parseFloat(charge.total_amount) || 0).toFixed(2)}</td>
-                    </tr>
-                  ))}
-                  {bookingCharges.length === 0 && (
-                    <tr>
-                      <td colSpan="6" style={{ textAlign: 'center', color: '#6c757d' }}>
-                        No charges found for this booking
-                      </td>
-                    </tr>
-                  )}
-                </tbody>
-              </table>
-              
-              {/* Total Summary */}
-              {bookingCharges.length > 0 && (
-                <div style={{ textAlign: 'right', marginBottom: '20px' }}>
-                  <strong>Current Total: ₱{bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0).toFixed(2)}</strong>
+            {/* Header */}
+            <div style={{ borderBottom: '2px solid #e9ecef', paddingBottom: '20px', marginBottom: '25px' }}>
+              <h2 style={{ margin: '0 0 10px 0', color: '#2c3e50' }}>🧾 Billing Review - Booking #{selectedBooking.booking_id}</h2>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px', fontSize: '14px' }}>
+                <div>
+                  <strong>Guest Name:</strong><br/>
+                  <span style={{ color: '#6c757d' }}>{selectedBooking.customer_name || 'N/A'}</span>
                 </div>
-              )}
+                <div>
+                  <strong>Room Type:</strong><br/>
+                  <span style={{ color: '#6c757d' }}>Standard Room</span>
+                </div>
+                <div>
+                  <strong>Booking Period:</strong><br/>
+                  <span style={{ color: '#6c757d' }}>
+                    {selectedBooking.booking_checkin_dateandtime ? 
+                      new Date(selectedBooking.booking_checkin_dateandtime).toLocaleDateString() : 'N/A'} - 
+                    {selectedBooking.booking_checkout_dateandtime ? 
+                      new Date(selectedBooking.booking_checkout_dateandtime).toLocaleDateString() : 'N/A'}
+                  </span>
+                </div>
+              </div>
+            </div>
 
+            {/* Current Charges Table */}
+            <div style={{ marginBottom: '25px' }}>
+              <h3 style={{ marginBottom: '15px', color: '#495057' }}>Current Charges</h3>
+              <div style={{ border: '1px solid #dee2e6', borderRadius: '8px', overflow: 'hidden' }}>
+                <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: '14px' }}>
+                  <thead style={{ backgroundColor: '#f8f9fa' }}>
+                    <tr>
+                      <th style={{ padding: '12px', textAlign: 'left', borderBottom: '1px solid #dee2e6' }}>Type</th>
+                      <th style={{ padding: '12px', textAlign: 'left', borderBottom: '1px solid #dee2e6' }}>Description</th>
+                      <th style={{ padding: '12px', textAlign: 'left', borderBottom: '1px solid #dee2e6' }}>Category</th>
+                      <th style={{ padding: '12px', textAlign: 'right', borderBottom: '1px solid #dee2e6' }}>Unit Price</th>
+                      <th style={{ padding: '12px', textAlign: 'center', borderBottom: '1px solid #dee2e6' }}>Qty</th>
+                      <th style={{ padding: '12px', textAlign: 'right', borderBottom: '1px solid #dee2e6' }}>Total</th>
+                      <th style={{ padding: '12px', textAlign: 'center', borderBottom: '1px solid #dee2e6' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bookingCharges.map((charge, index) => (
+                      <tr key={index} style={{ borderBottom: '1px solid #f1f3f4' }}>
+                        <td style={{ padding: '12px' }}>
+                          <span style={{ 
+                            padding: '4px 8px', 
+                            borderRadius: '4px', 
+                            fontSize: '12px',
+                            backgroundColor: charge.charge_type === 'Room Charges' ? '#d4edda' : '#fff3cd',
+                            color: charge.charge_type === 'Room Charges' ? '#155724' : '#856404'
+                          }}>
+                            {charge.charge_type}
+                          </span>
+                        </td>
+                        <td style={{ padding: '12px', fontWeight: '500' }}>{charge.charge_name}</td>
+                        <td style={{ padding: '12px', color: '#6c757d' }}>{charge.category}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', fontWeight: '500' }}>
+                          ₱{(parseFloat(charge.unit_price) || 0).toFixed(2)}
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'center' }}>{charge.quantity}</td>
+                        <td style={{ padding: '12px', textAlign: 'right', fontWeight: '600', color: '#28a745' }}>
+                          ₱{(parseFloat(charge.total_amount) || 0).toFixed(2)}
+                        </td>
+                        <td style={{ padding: '12px', textAlign: 'center' }}>
+                          <button style={{ 
+                            backgroundColor: '#dc3545', 
+                            color: 'white', 
+                            border: 'none', 
+                            padding: '4px 8px', 
+                            borderRadius: '4px',
+                            fontSize: '12px',
+                            cursor: 'pointer'
+                          }}>
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                    {bookingCharges.length === 0 && (
+                      <tr>
+                        <td colSpan="7" style={{ textAlign: 'center', color: '#6c757d', padding: '20px' }}>
+                          No charges found for this booking
+                        </td>
+                      </tr>
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </div>
 
             {/* Add New Charge Form */}
-            <div style={{ marginBottom: '20px', padding: '15px', backgroundColor: '#f8f9fa', borderRadius: '5px' }}>
-              <h4>Add New Charge</h4>
-              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr', gap: '10px', alignItems: 'end' }}>
+            <div style={{ 
+              marginBottom: '25px', 
+              padding: '20px', 
+              backgroundColor: '#f8f9fa', 
+              borderRadius: '8px',
+              border: '1px solid #e9ecef'
+            }}>
+              <h4 style={{ marginBottom: '15px', color: '#495057' }}>➕ Add New Charge</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: '15px', alignItems: 'end' }}>
                 <div>
-                  <label>Charge Description:</label>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Description:</label>
                   <input
                     type="text"
                     placeholder="e.g., Aircon Damage, TV Repair, Broken Vase"
                     value={newChargeForm.charge_name}
                     onChange={(e) => setNewChargeForm({...newChargeForm, charge_name: e.target.value})}
-                    style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
                   />
                 </div>
                 <div>
-                  <label>Price:</label>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Price:</label>
                   <input
                     type="number"
                     placeholder="0.00"
@@ -863,18 +972,49 @@ function BookingCreateInvoice() {
                     onChange={(e) => setNewChargeForm({...newChargeForm, charge_price: e.target.value})}
                     min="0"
                     step="0.01"
-                    style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
                   />
                 </div>
                 <div>
-                  <label>Quantity:</label>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Quantity:</label>
                   <input
                     type="number"
                     value={newChargeForm.quantity}
                     onChange={(e) => setNewChargeForm({...newChargeForm, quantity: parseInt(e.target.value) || 1})}
                     min="1"
-                    style={{ width: '100%', padding: '8px', border: '1px solid #ddd', borderRadius: '4px' }}
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
                   />
+                </div>
+                <div>
+                  <label style={{ display: 'block', marginBottom: '5px', fontWeight: '500' }}>Category:</label>
+                  <select
+                    value={newChargeForm.category_id}
+                    onChange={(e) => setNewChargeForm({...newChargeForm, category_id: parseInt(e.target.value)})}
+                    style={{ 
+                      width: '100%', 
+                      padding: '10px', 
+                      border: '1px solid #ced4da', 
+                      borderRadius: '6px',
+                      fontSize: '14px'
+                    }}
+                  >
+                    <option value={1}>Room</option>
+                    <option value={2}>Food</option>
+                    <option value={3}>Service</option>
+                    <option value={4}>Damage</option>
+                  </select>
                 </div>
                 <div>
                   <button 
@@ -883,9 +1023,11 @@ function BookingCreateInvoice() {
                       backgroundColor: '#007bff', 
                       color: 'white', 
                       border: 'none', 
-                      padding: '8px 15px', 
-                      borderRadius: '4px',
-                      cursor: 'pointer'
+                      padding: '10px 20px', 
+                      borderRadius: '6px',
+                      cursor: 'pointer',
+                      fontSize: '14px',
+                      fontWeight: '500'
                     }}
                   >
                     Add Charge
@@ -894,29 +1036,60 @@ function BookingCreateInvoice() {
               </div>
             </div>
 
+            {/* Totals Section */}
+            <div style={{ 
+              marginBottom: '25px', 
+              padding: '20px', 
+              backgroundColor: '#e8f5e8', 
+              borderRadius: '8px',
+              border: '1px solid #c3e6c3'
+            }}>
+              <h4 style={{ marginBottom: '15px', color: '#155724' }}>💰 Billing Totals</h4>
+              <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '20px' }}>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '14px', color: '#6c757d', marginBottom: '5px' }}>Subtotal (before VAT)</div>
+                  <div style={{ fontSize: '18px', fontWeight: '600', color: '#495057' }}>
+                    ₱{bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0).toFixed(2)}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '14px', color: '#6c757d', marginBottom: '5px' }}>VAT (12%)</div>
+                  <div style={{ fontSize: '18px', fontWeight: '600', color: '#495057' }}>
+                    ₱{(bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0) * 0.12).toFixed(2)}
+                  </div>
+                </div>
+                <div style={{ textAlign: 'center' }}>
+                  <div style={{ fontSize: '14px', color: '#6c757d', marginBottom: '5px' }}>Grand Total</div>
+                  <div style={{ fontSize: '20px', fontWeight: '700', color: '#28a745' }}>
+                    ₱{(bookingCharges.reduce((sum, charge) => sum + (parseFloat(charge.total_amount) || 0), 0) * 1.12).toFixed(2)}
+                  </div>
+                </div>
+              </div>
+            </div>
+
             {/* Action Buttons */}
-            <div style={{ textAlign: 'right' }}>
+            <div style={{ textAlign: 'right', borderTop: '1px solid #e9ecef', paddingTop: '20px' }}>
               <button 
                 onClick={handleBillingDone}
                 style={{ 
                   backgroundColor: '#28a745', 
                   color: 'white', 
                   border: 'none', 
-                  padding: '10px 20px', 
-                  borderRadius: '4px',
-                  marginRight: '10px',
-                  cursor: 'pointer'
+                  padding: '12px 30px', 
+                  borderRadius: '6px',
+                  marginRight: '15px',
+                  cursor: 'pointer',
+                  fontSize: '16px',
+                  fontWeight: '500'
                 }}
               >
-                Done
+                ✅ Done / Confirm Billing
               </button>
               <button 
                 onClick={() => {
                   setShowBillingModal(false);
                   setSelectedBooking(null);
                   setBookingCharges([]);
-                  setDetailedCharges(null);
-                  setShowDetailedCharges(false);
                   setNewChargeForm({
                     charge_name: '',
                     charge_price: '',
@@ -928,11 +1101,14 @@ function BookingCreateInvoice() {
                   backgroundColor: '#6c757d', 
                   color: 'white', 
                   border: 'none', 
-                  padding: '10px 20px', 
-                  borderRadius: '4px'
+                  padding: '12px 30px', 
+                  borderRadius: '6px',
+                  cursor: 'pointer',
+                  fontSize: '16px',
+                  fontWeight: '500'
                 }}
               >
-                Cancel
+                ❌ Cancel
               </button>
             </div>
           </div>
