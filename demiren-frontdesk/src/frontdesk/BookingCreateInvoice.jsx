@@ -354,6 +354,7 @@ function BookingCreateInvoice() {
             <th>Booking ID</th>
             <th>Reference No</th>
             <th>Customer</th>
+            <th>Customer Type</th>
             <th>Check-In</th>
             <th>Check-Out</th>
             <th>Billing ID</th>
@@ -367,7 +368,19 @@ function BookingCreateInvoice() {
             <tr key={`booking-${b.booking_id}-${index}`}>
               <td>{b.booking_id}</td>
               <td>{b.reference_no}</td>
-              <td>{b.customer_name || "Walk-In"}</td>
+              <td>{b.customer_name || "Unknown Customer"}</td>
+              <td>
+                <span style={{
+                  padding: '4px 8px',
+                  borderRadius: '4px',
+                  fontSize: '12px',
+                  fontWeight: '500',
+                  backgroundColor: b.customer_type === 'Online' ? '#d4edda' : '#fff3cd',
+                  color: b.customer_type === 'Online' ? '#155724' : '#856404'
+                }}>
+                  {b.customer_type || 'Unknown'}
+                </span>
+              </td>
               <td>{b.booking_checkin_dateandtime}</td>
               <td>{b.booking_checkout_dateandtime}</td>
               <td>{b.billing_id || "None"}</td>

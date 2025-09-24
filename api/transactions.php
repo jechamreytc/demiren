@@ -904,12 +904,22 @@ class Transactions
             b.reference_no,
             b.booking_checkin_dateandtime,
             b.booking_checkout_dateandtime,
-            CONCAT(c.customers_fname, ' ', c.customers_lname) AS customer_name,
+            CASE 
+                WHEN c.customers_id IS NOT NULL THEN CONCAT(c.customers_fname, ' ', c.customers_lname)
+                WHEN w.customers_walk_in_id IS NOT NULL THEN CONCAT(w.customers_walk_in_fname, ' ', w.customers_walk_in_lname)
+                ELSE 'Unknown Customer'
+            END AS customer_name,
+            CASE 
+                WHEN c.customers_id IS NOT NULL THEN 'Online'
+                WHEN w.customers_walk_in_id IS NOT NULL THEN 'Walk-in'
+                ELSE 'Unknown'
+            END AS customer_type,
             bi.billing_id,
             i.invoice_id,
             i.invoice_status_id
         FROM tbl_booking b
         LEFT JOIN tbl_customers c ON b.customers_id = c.customers_id
+        LEFT JOIN tbl_customers_walk_in w ON b.customers_walk_in_id = w.customers_walk_in_id
         LEFT JOIN tbl_billing bi ON b.booking_id = bi.booking_id
         LEFT JOIN tbl_invoice i ON bi.billing_id = i.billing_id
         ORDER BY b.booking_created_at DESC
