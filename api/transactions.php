@@ -567,13 +567,14 @@ class Transactions
 
         try {
             // Check if there are any pending charges not yet billed
+            // Only consider charges as "pending" if there's no billing record at all
             $pendingChargesQuery = $conn->prepare("
                 SELECT COUNT(*) as pending_count
                 FROM tbl_booking_charges bc
                 JOIN tbl_booking_room br ON bc.booking_room_id = br.booking_room_id
                 LEFT JOIN tbl_billing b ON br.booking_id = b.booking_id
                 WHERE br.booking_id = :booking_id 
-                AND (b.billing_id IS NULL OR bc.booking_charges_id > 0)
+                AND b.billing_id IS NULL
             ");
             $pendingChargesQuery->bindParam(':booking_id', $booking_id);
             $pendingChargesQuery->execute();

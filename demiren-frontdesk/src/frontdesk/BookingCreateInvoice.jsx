@@ -115,13 +115,11 @@ function BookingCreateInvoice() {
   };
 
   const handleCreateInvoice = async (booking) => {
-    console.log("handleCreateInvoice called with booking:", booking);
     setSelectedBooking(booking);
     
     try {
       // Step 1: Check if billing exists, if not create it
       if (!booking.billing_id) {
-        console.log("No billing_id found, creating billing record...");
         toast.info("Creating billing record...");
         const billingCreated = await createBillingRecord(booking.booking_id);
         if (!billingCreated) {
@@ -134,14 +132,13 @@ function BookingCreateInvoice() {
         // Continue to invoice creation after creating billing record
       }
 
-      console.log("Billing_id found:", booking.billing_id);
       toast.info("Validating billing...");
 
       // Step 2: Validate billing completeness
       const validation = await validateBilling(booking.booking_id);
-      console.log("Validation result:", validation);
+      
       if (!validation.success) {
-        toast.error(validation.message);
+        toast.error("Validation failed: " + validation.message);
         return;
       }
 
@@ -156,36 +153,33 @@ function BookingCreateInvoice() {
         toast.warning("Note: No rooms assigned to this booking yet. Invoice will be created with current charges only.");
       }
 
-      console.log("Billing validation passed, calculating breakdown...");
       toast.info("Calculating billing breakdown...");
 
       // Step 3: Calculate billing breakdown
       const breakdown = await calculateBillingBreakdown(booking.booking_id);
-      console.log("Billing breakdown:", breakdown);
+      
       if (!breakdown || !breakdown.success) {
         toast.error("Failed to calculate billing breakdown: " + (breakdown?.message || "Unknown error"));
         return;
       }
 
-      console.log("Opening invoice modal...");
-      console.log("showInvoiceModal state before setting:", showInvoiceModal);
       toast.success("Billing breakdown calculated successfully!");
+      
+      setBillingBreakdown(breakdown);
+      setValidationResult(validation);
       setShowInvoiceModal(true);
-      console.log("showInvoiceModal state after setting: true");
+      
     } catch (error) {
-      console.error("Error in handleCreateInvoice:", error);
       toast.error("An error occurred while preparing invoice creation: " + error.message);
     }
   };
 
   const handleCreateBilling = async (booking) => {
-    console.log("handleCreateBilling called with booking:", booking);
     setSelectedBooking(booking);
     
     try {
       // If no billing_id exists, create billing record first
       if (!booking.billing_id) {
-        console.log("No billing_id found, creating billing record first...");
         const billingCreated = await createBillingRecord(booking.booking_id);
         if (!billingCreated) {
           toast.error("Failed to create billing record");
@@ -200,9 +194,7 @@ function BookingCreateInvoice() {
       formData.append("operation", "getBookingCharges");
       formData.append("json", JSON.stringify({ booking_id: booking.booking_id }));
       
-      console.log("Loading charges for booking:", booking.booking_id);
       const res = await axios.post(url, formData);
-      console.log("Charges response:", res.data);
       
       if (res.data.success) {
         setBookingCharges(res.data.charges);
@@ -212,7 +204,6 @@ function BookingCreateInvoice() {
         toast.error("Failed to load charges: " + res.data.message);
       }
     } catch (error) {
-      console.error("Error in handleCreateBilling:", error);
       toast.error("Error loading billing information: " + error.message);
     }
   };
@@ -235,9 +226,7 @@ function BookingCreateInvoice() {
         category_id: newChargeForm.category_id
       }));
       
-      console.log("Adding charge:", newChargeForm);
       const res = await axios.post(url, formData);
-      console.log("Add charge response:", res.data);
       
       if (res.data.success) {
         toast.success("Charge added successfully!");
@@ -254,18 +243,27 @@ function BookingCreateInvoice() {
         toast.error("Failed to add charge: " + res.data.message);
       }
     } catch (error) {
-      console.error("Error adding charge:", error);
       toast.error("Error adding charge: " + error.message);
     }
   };
 
-  const proceedToInvoice = () => {
-    console.log("proceedToInvoice called with selectedBooking:", selectedBooking);
+  const handleBillingDone = async () => {
+    // Close modal and reset states
     setShowBillingModal(false);
-    // Add a small delay to ensure modal closes before opening new one
-    setTimeout(() => {
-      handleCreateInvoice(selectedBooking);
-    }, 100);
+    setSelectedBooking(null);
+    setBookingCharges([]);
+    setDetailedCharges(null);
+    setShowDetailedCharges(false);
+    setNewChargeForm({
+      charge_name: '',
+      charge_price: '',
+      quantity: 1,
+      category_id: 4
+    });
+    
+    // Refresh bookings to update the button status
+    await fetchBookings();
+    toast.success("Billing review completed! You can now create the invoice.");
   };
 
   const loadDetailedCharges = async () => {
@@ -277,9 +275,7 @@ function BookingCreateInvoice() {
       formData.append("operation", "getDetailedBookingCharges");
       formData.append("json", JSON.stringify({ booking_id: selectedBooking.booking_id }));
       
-      console.log("Loading detailed charges for booking:", selectedBooking.booking_id);
       const res = await axios.post(url, formData);
-      console.log("Detailed charges response:", res.data);
       
       if (res.data.success) {
         setDetailedCharges(res.data);
@@ -289,7 +285,6 @@ function BookingCreateInvoice() {
         toast.error("Failed to load detailed charges: " + res.data.message);
       }
     } catch (error) {
-      console.error("Error loading detailed charges:", error);
       toast.error("Error loading detailed charges: " + error.message);
     }
   };
@@ -335,8 +330,6 @@ function BookingCreateInvoice() {
       const url = localStorage.getItem("url") + "transactions.php";
       const res = await axios.post(url, formData);
 
-      console.log("Invoice creation response:", res.data);
-
       if (res.data?.success) {
         toast.success(res.data.message || "Invoice created successfully!");
         setShowInvoiceModal(false);
@@ -348,7 +341,6 @@ function BookingCreateInvoice() {
         toast.error(res.data.message || "Failed to create invoice.");
       }
     } catch (err) {
-      console.error("Error creating invoice:", err);
       toast.error("An error occurred while creating the invoice: " + (err.response?.data?.message || err.message));
     } finally {
       setLoading(false);
@@ -359,20 +351,6 @@ function BookingCreateInvoice() {
     fetchBookings();
   }, []);
 
-  // Debug function to test API connection
-  const testAPIConnection = async () => {
-    try {
-      const url = localStorage.getItem("url") + "transactions.php";
-      const formData = new FormData();
-      formData.append("operation", "getBookingsWithBillingStatus");
-      const res = await axios.post(url, formData);
-      console.log("API Test Response:", res.data);
-      toast.success("API connection successful!");
-    } catch (err) {
-      console.error("API Test Error:", err);
-      toast.error("API connection failed: " + err.message);
-    }
-  };
 
   return (
     <div>
@@ -383,27 +361,6 @@ function BookingCreateInvoice() {
             This system validates all billing components before creating invoices, ensuring accuracy and completeness.
           </p>
         </div>
-        <button 
-          onClick={testAPIConnection}
-          style={{ 
-            backgroundColor: '#17a2b8', 
-            color: 'white', 
-            border: 'none', 
-            padding: '8px 16px', 
-            borderRadius: '4px',
-            fontSize: '12px'
-          }}
-        >
-          🔧 Test API
-        </button>
-        <button onClick={() => {
-          console.log("Debug: showInvoiceModal =", showInvoiceModal);
-          console.log("Debug: selectedBooking =", selectedBooking);
-          setShowInvoiceModal(true);
-          console.log("Debug: Set showInvoiceModal to true");
-        }} style={{ marginLeft: '10px', padding: '10px', backgroundColor: '#28a745', color: 'white', border: 'none', borderRadius: '4px' }}>
-          🐛 Debug Modal
-        </button>
       </div>
       
       {loading && <p>Processing invoice...</p>}
@@ -453,13 +410,30 @@ function BookingCreateInvoice() {
               <td>
                 {!b.invoice_id ? (
                   <button 
-                    onClick={() => {
-                      console.log("Button clicked for booking:", b);
-                      handleCreateBilling(b);
+                    onClick={async () => {
+                      if (b.billing_id) {
+                        // Check if there are pending charges first
+                        try {
+                          const validation = await validateBilling(b.booking_id);
+                          
+                          if (validation.success && validation.pending_charges > 0) {
+                            toast.warning(`Found ${validation.pending_charges} pending charges. Please review billing first.`);
+                            handleCreateBilling(b);
+                          } else {
+                            handleCreateInvoice(b);
+                          }
+                        } catch (error) {
+                          // Fallback to invoice creation if validation fails
+                          handleCreateInvoice(b);
+                        }
+                      } else {
+                        // If no billing, open billing review modal
+                        handleCreateBilling(b);
+                      }
                     }}
                     style={{ 
                       backgroundColor: b.billing_id ? '#28a745' : '#ffc107', 
-                      color: 'white', 
+                      color: b.billing_id ? 'white' : 'black', 
                       border: 'none', 
                       padding: '5px 10px', 
                       borderRadius: '3px',
@@ -467,7 +441,7 @@ function BookingCreateInvoice() {
                       cursor: 'pointer'
                     }}
                   >
-                    {b.billing_id ? 'Review Billing' : 'Create Billing'}
+                    {b.billing_id ? 'Review & Create Invoice' : 'Create Billing'}
                   </button>
                 ) : (
                   <span style={{ color: 'green', fontSize: '12px' }}>✅ Invoice Created</span>
@@ -677,10 +651,10 @@ function BookingCreateInvoice() {
                                     ₱{(parseFloat(charge.total_amount) || 0).toFixed(2)}
                                   </td>
                                   <td style={{ padding: '8px' }}>{charge.charges_master_description || '-'}</td>
-                                </tr>
-                              ))}
-                            </tbody>
-                          </table>
+            </tr>
+          ))}
+        </tbody>
+      </table>
                           <div style={{ 
                             textAlign: 'right', 
                             marginTop: '15px', 
@@ -923,19 +897,18 @@ function BookingCreateInvoice() {
             {/* Action Buttons */}
             <div style={{ textAlign: 'right' }}>
               <button 
-                onClick={proceedToInvoice}
-                disabled={bookingCharges.length === 0}
+                onClick={handleBillingDone}
                 style={{ 
-                  backgroundColor: bookingCharges.length === 0 ? '#6c757d' : '#28a745', 
+                  backgroundColor: '#28a745', 
                   color: 'white', 
                   border: 'none', 
                   padding: '10px 20px', 
                   borderRadius: '4px',
                   marginRight: '10px',
-                  cursor: bookingCharges.length === 0 ? 'not-allowed' : 'pointer'
+                  cursor: 'pointer'
                 }}
               >
-                Proceed to Create Invoice
+                Done
               </button>
               <button 
                 onClick={() => {
