@@ -681,12 +681,10 @@ function BookingCreateInvoice() {
                       fontSize: '14px'
                     }}
                   >
-                    <option value={1}>Cash</option>
-                    <option value={2}>Credit Card</option>
-                    <option value={3}>Bank Transfer</option>
-                    <option value={4}>GCash</option>
-                    <option value={5}>PayMaya</option>
-                    <option value={6}>Check</option>
+                    <option value={1}>GCash</option>
+                    <option value={2}>Cash</option>
+                    <option value={3}>Paymaya</option>
+                    <option value={4}>Check</option>
                   </select>
                 </div>
                 <div>
